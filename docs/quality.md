@@ -21,7 +21,7 @@ The [`Dockerfile`](../Dockerfile) pins Ubuntu 24.04 with GCC 13, Clang/LLVM 18, 
 | Gate | Checks | Pass means | Script | CI job |
 |---|---|---|---|---|
 | G1 | strict build: `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Werror`, no exceptions or RTTI in firmware libraries | zero warnings, GCC and Clang | `cmake --build --preset dev` | host |
-| G2 | unit tests | 153 pass | `ctest -R '^unit\.'` | host |
+| G2 | unit tests | 161 pass | `ctest -R '^unit\.'` | host |
 | G3 | SIL scenarios | every ID in [`scenarios.txt`](../tests/sil/scenarios.txt) is registered and passes | in `run_all_gates.sh` | host |
 | G4 | supplied brief files | SHA-256 unchanged | [`check_header_hash.sh`](../tools/check_header_hash.sh) | - |
 | G5 | requirement trace | every requirement except REQ-THR-001 (threaded runner only) has a test; [matrix](requirement_matrix.md) | [`trace.py`](../tools/trace.py) | host, analysis |

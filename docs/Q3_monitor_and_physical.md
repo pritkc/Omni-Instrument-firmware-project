@@ -24,8 +24,8 @@ The micro owns the check, independently of the Sitara (it does not depend on the
 4. Tolerance: `abs + rel × min(|R|, |M|) + slew allowance`, capped (current 2 A + 10 % + 2 A, cap 10 A; speed 50 rpm + 5 % + 20 rpm, cap 500 rpm). The smaller magnitude is used so a wrong value cannot widen its own tolerance; the allowances are constants, never calculated from live measurements.
 5. Timers: Healthy → Suspect on a divergent *or* invalid sample; invalid for 50 ms, or abnormal (divergent or invalid) for 100 ms → Fault. Alternating bad samples still fault within 100 ms.
 6. Fault is latched. On entry the lamp is switched on in the same cycle, `0x030` flags are set and `0x011` repeats every 10 ms. It clears only through the reset handshake after ≥ 500 ms of valid agreement.
-7. The lamp also comes on when any monitor faults, when the Sitara link is lost (no `0x200` for 300 ms), and until the first valid comparison after boot.
-8. Monitor ready (`0x030` bit 6) is set only with fresh sensors, a valid agreeing comparison on both monitors and both Healthy. The Sitara will not run without it, so a dead monitor can never look like a healthy one.
+7. The lamp also comes on when any monitor faults, when the Sitara link is lost (no `0x200` for 300 ms) or degraded (> 20 bad frames/s, or an RX queue overflow, even while good frames still arrive), and until the first valid comparison after boot. Reported values count as valid only when the drive flags in `0x110` say drive status OK.
+8. Monitor ready (`0x030` bit 6) is set only with fresh sensors, a valid agreeing comparison on both monitors, both Healthy and the link not degraded. The Sitara will not run without it, so a dead monitor can never look like a healthy one.
 
 During a Sitara fault ramp (3000 A/s, faster than normal slew) the micro widens its current allowance to 12 A (cap 20 A) *only* while an accepted `0x020`/`0x010` from the last 32 ms reports FAULT/SAFE_STOP (SIL_029/031). Residual risk: a faulty Sitara stuck reporting FAULT keeps the wider tolerance; the monitor still trips above 20 A.
 
@@ -71,5 +71,7 @@ Items marked *proposed* are changes to the supplied design.
 | Different physical quantities (drive dq current vs measured phase RMS) | review drive documentation | one explicit conversion function; open question Q-1 |
 | I2C sensor as an averaged value (a 1 kHz read cannot follow the phase waveform) | check the sensor datasheet's averaging | require an averaged/RMS output (A6) |
 | Drive's disable behaviour unknown (status word, decay time) | HIL: disable timing, current decay | F14 supervision; A15/A16 measured (Q-10) |
+| Linux scheduling jitter on the Sitara (the 1 ms loop is not hard real-time) | `cyclictest` under load; GPIO toggle on a scope; WCET and period-overrun counters on target | PREEMPT_RT, isolated core, SCHED_FIFO; period overruns counted and bounded on HIL (see Q1) |
+| Sensor drift or offset over temperature and age | zero-current offset check at start-up and in service; compare against the drive's own feedback on HIL | offset calibration at start-up; a persistent offset shows as a divergence fault; scheduled recalibration |
 
 The SIL plant encodes the same assumptions as the code, so a wrong assumption passes SIL. Each model and its HIL check: [Validation, simulation models](Q4_validation_plan.md#simulation-models-and-how-hil-checks-them).

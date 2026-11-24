@@ -38,7 +38,11 @@ void StateMachine::onTargetCommand(const TargetCommand& cmd, uint32_t now_ms)
 
 void StateMachine::requestReset()
 {
-    reset_pending_ = true;
+    // A reset only means something in FAULT; anywhere else it must not stay armed
+    // and silently clear a later fault.
+    if (state_ == can::SmState::Fault) {
+        reset_pending_ = true;
+    }
 }
 
 void StateMachine::processPending(uint32_t now_ms, const SmInputs& in)
@@ -229,12 +233,14 @@ void StateMachine::enterFault(uint32_t now_ms, const SmInputs& in)
         }
     }
 
+    reset_pending_ = false; // a new FAULT needs a fresh reset request
     state_ = can::SmState::Fault;
     const Response r = fm_.response(speedMode());
     // Fault-stop override: only for a controlled ramp, a supporting algorithm and
     // a valid S4. Otherwise fall back to an immediate disable (§7.2).
-    fault_stop_active_ = r == Response::ControlledRamp && in.supports_fault_stop && have_valid_s4_;
-    ramp_a_ = last_valid_s4_a_;
+    // S4 must be valid in this cycle: an older valid value is not enough (§7.2 rules 3 and 5).
+    fault_stop_active_ = r == Response::ControlledRamp && in.supports_fault_stop && s4_valid_this_cycle_;
+    ramp_a_ = fault_stop_active_ ? last_valid_s4_a_ : 0.0F;
 }
 
 void StateMachine::updateState(uint32_t now_ms, const SmInputs& in, uint16_t conditions)
@@ -336,8 +342,9 @@ SmOutputs StateMachine::step(uint32_t now_ms, const SmInputs& in)
     const uint32_t dt_ms = now_ms - last_step_ms_;
     last_step_ms_ = now_ms;
 
-    if (in.algo_valid && in.algo.current_ref_cA >= -cfg::WIRE_LIMIT && in.algo.current_ref_cA <= cfg::WIRE_LIMIT) {
-        have_valid_s4_ = true;
+    s4_valid_this_cycle_ =
+        in.algo_valid && in.algo.current_ref_cA >= -cfg::WIRE_LIMIT && in.algo.current_ref_cA <= cfg::WIRE_LIMIT;
+    if (s4_valid_this_cycle_) {
         last_valid_s4_a_ = static_cast<float>(in.algo.current_ref_cA) * 0.01F;
     }
 
@@ -351,7 +358,7 @@ SmOutputs StateMachine::step(uint32_t now_ms, const SmInputs& in)
     out.state = state_;
     out.fault_bits = fm_.latched();
     out.response = fm_.response(speedMode());
-    out.cmm_reset_request = reset_pending_ && state_ == can::SmState::Fault;
+    out.cmm_reset_request = reset_pending_; // only ever set while in FAULT
     out.stop_process_data = (fm_.latched() & faultBit(FaultId::F14_DisableNotConfirmed)) != 0U;
     last_cmd_flags_ = out.algo_cmd.flags;
     return out;

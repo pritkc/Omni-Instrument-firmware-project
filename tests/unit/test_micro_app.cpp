@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -46,6 +47,7 @@ public:
         da.current_cA = static_cast<uint16_t>(reported_a * 100.0F);
         da.speed_rpm = static_cast<int16_t>(reported_rpm);
         da.age = reported_age;
+        da.drive_flags = drive_flags;
         micro.onCanFrame(can::encodeFrame(can::ID_DRIVE_ACTUALS, can::pack(da), ctr_actuals++), now);
         if (now % 100U == 0U) {
             micro.onCanFrame(can::encodeFrame(can::ID_HEARTBEAT_SITARA, can::pack(can::Heartbeat{now, 1, 1}), ctr_hb++),
@@ -93,6 +95,7 @@ public:
     float reported_a = 70.71F;
     float reported_rpm = 1000.0F;
     uint8_t reported_age = 1;
+    uint8_t drive_flags = can::DRIVE_FLAGS_STATUS_OK;
     uint8_t ctr_actuals = 0;
     uint8_t ctr_hb = 0;
 };
@@ -220,6 +223,78 @@ TEST(MicroApp, REQ_DIV_005_SitaraHeartbeatLossRaisesTheLinkLostLamp)
     EXPECT_NE(r.status().flags & can::MS_LINK_LOST, 0);
 }
 
+TEST(MicroApp, REQ_DIV_008_DriveStatusNotOkAtStartUpKeepsTheMicroNotReadyWithTheLampOn)
+{
+    // Matching values (0 A, 0 rpm) but every drive flag cleared: R1/R2 are not valid feedback.
+    MicroRig r;
+    r.drive_flags = 0;
+    r.sensor_a = 0.0F;
+    r.sensor_rpm = 0.0F;
+    r.reported_a = 0.0F;
+    r.reported_rpm = 0.0F;
+    r.run(300);
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    EXPECT_NE(r.status().flags & can::MS_REPORTED_INVALID, 0);
+    EXPECT_EQ(r.status().flags & can::MS_MONITOR_READY, 0);
+}
+
+TEST(MicroApp, REQ_DIV_006_DriveStatusLostAfterNormalOperationFaultsAsDataInvalid)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    r.drive_flags = 0; // drive reports a fault; the values themselves still agree
+    r.run(20);
+    EXPECT_FALSE(r.micro.monitorReady()) << "not ready as soon as the comparison is invalid";
+    r.run(60);
+    EXPECT_TRUE(r.micro.currentMonitor().inFault());
+    EXPECT_EQ(r.micro.currentMonitor().reason(), FaultReason::DataInvalid);
+    EXPECT_TRUE(r.micro.lampRequested());
+}
+
+TEST(MicroApp, REQ_CAN_004_CorruptFramesAboveTheDropLimitRaiseLinkDegradedWhileValidTrafficContinues)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    ASSERT_FALSE(r.micro.lampRequested());
+    // 30 corrupt 0x110 frames (bad CRC) within one second, valid traffic keeps flowing.
+    for (uint8_t i = 0; i < 30; ++i) {
+        can::Frame f = can::encodeFrame(can::ID_DRIVE_ACTUALS, can::Payload{}, i);
+        f.data[can::PAYLOAD_LEN + 1] = static_cast<uint8_t>(f.data[can::PAYLOAD_LEN + 1] ^ 0xFFU);
+        r.micro.onCanFrame(f, r.now);
+        r.run(10);
+    }
+    EXPECT_FALSE(r.micro.linkLost()) << "valid traffic continued: this is not a timeout";
+    EXPECT_TRUE(r.micro.linkDegraded());
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    EXPECT_NE(r.status().flags & can::MS_LINK_LOST, 0);
+    // Once the drop window passes with clean traffic the condition clears.
+    r.run(1100);
+    EXPECT_FALSE(r.micro.linkDegraded());
+    EXPECT_TRUE(r.micro.monitorReady());
+}
+
+TEST(MicroApp, REQ_CAN_004_RxQueueOverflowRaisesLinkDegradedForOneSecond)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    for (uint8_t i = 0; i < 33; ++i) { // one more than the queue holds
+        r.micro.onCanFrame(can::encodeFrame(0x7FF, can::Payload{}, i), r.now);
+    }
+    ASSERT_EQ(r.micro.rxQueueOverflows(), 1U);
+    r.run(20);
+    EXPECT_TRUE(r.micro.linkDegraded());
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    r.run(1000);
+    EXPECT_FALSE(r.micro.linkDegraded());
+    EXPECT_TRUE(r.micro.monitorReady());
+}
+
 TEST(MicroApp, TransmitsHeartbeatAndMicroActuals)
 {
     MicroRig r;
@@ -238,25 +313,24 @@ TEST(MicroApp, TransmitsHeartbeatAndMicroActuals)
     EXPECT_EQ(ma.sensor_status, 0U);
 }
 
-TEST(MicroApp, REQ_CAN_004_MicroActualsSaturateInsteadOfWrapping)
+TEST(MicroApp, REQ_CAN_004_MicroActualsSaturateAtTheWireLimitsAndStayDecodable)
 {
     MicroRig r;
-    r.sensor_a = 700.0F;  // 70000 cA does not fit in u16
+    r.sensor_a = 700.0F;  // 70000 cA is beyond the 300 A wire limit
     r.sensor_rpm = 40000.0F;
     r.run(30);
     can::Payload p{};
     can::MicroActuals ma;
     ASSERT_TRUE(r.tx.last(can::ID_MICRO_ACTUALS, p));
-    ASSERT_TRUE(can::unpack(p, ma) || true);
-    EXPECT_EQ(p[0], 0xFFU);
-    EXPECT_EQ(p[1], 0xFFU);
-    EXPECT_EQ(p[2], 0xFFU); // 32767 = 0x7FFF
-    EXPECT_EQ(p[3], 0x7FU);
+    ASSERT_TRUE(can::unpack(p, ma)) << "a saturated value must still pass the Sitara's range check";
+    EXPECT_EQ(ma.current_cA, can::WIRE_CURRENT_LIMIT_CA);
+    EXPECT_EQ(ma.speed_rpm, can::WIRE_SPEED_LIMIT_RPM);
+    EXPECT_EQ(ma.sensor_status, 1U);
     r.sensor_rpm = -40000.0F;
     r.run(30);
     ASSERT_TRUE(r.tx.last(can::ID_MICRO_ACTUALS, p));
-    EXPECT_EQ(p[2], 0x00U); // -32768 = 0x8000
-    EXPECT_EQ(p[3], 0x80U);
+    ASSERT_TRUE(can::unpack(p, ma));
+    EXPECT_EQ(ma.speed_rpm, -can::WIRE_SPEED_LIMIT_RPM);
 }
 
 TEST(MicroApp, REQ_CAN_004_RxQueueOverflowIsCountedAndUnknownIdsAreIgnored)
@@ -367,6 +441,53 @@ TEST(MicroApp, REQ_DIV_006_OwnSamplesOutsideTheSensorRangeAreInvalid)
         EXPECT_TRUE(r.micro.speedMonitor().inFault());
         EXPECT_EQ(r.micro.speedMonitor().reason(), FaultReason::DataInvalid);
     }
+}
+
+TEST(MicroApp, REQ_DIV_006_NegativeAndNonFiniteOwnSamplesAreInvalidAndPackSafely)
+{
+    const float bad_current[] = {-1.0F, -INFINITY, NAN, INFINITY};
+    for (const float v : bad_current) {
+        MicroRig r;
+        r.run(200);
+        ASSERT_TRUE(r.micro.monitorReady());
+        r.sensor_a = v;
+        r.run(100);
+        EXPECT_TRUE(r.micro.currentMonitor().inFault()) << v;
+        can::Payload p{};
+        can::MicroActuals ma;
+        ASSERT_TRUE(r.tx.last(can::ID_MICRO_ACTUALS, p));
+        ASSERT_TRUE(can::unpack(p, ma)) << "0x130 must stay decodable for " << v;
+        EXPECT_EQ(ma.sensor_status, 1U) << v;
+    }
+    {
+        MicroRig r;
+        r.run(200);
+        r.sensor_rpm = NAN;
+        r.run(100);
+        EXPECT_TRUE(r.micro.speedMonitor().inFault());
+        can::Payload p{};
+        can::MicroActuals ma;
+        ASSERT_TRUE(r.tx.last(can::ID_MICRO_ACTUALS, p));
+        ASSERT_TRUE(can::unpack(p, ma));
+        EXPECT_EQ(ma.speed_rpm, 0);
+        EXPECT_EQ(ma.sensor_status, 1U);
+    }
+}
+
+TEST(MicroApp, REQ_DIV_006_OverRangeSampleIsClampedOnTheWireAndFlagged)
+{
+    MicroRig r;
+    r.run(200);
+    r.sensor_a = 400.0F;
+    r.sensor_rpm = -40000.0F;
+    r.run(100);
+    can::Payload p{};
+    can::MicroActuals ma;
+    ASSERT_TRUE(r.tx.last(can::ID_MICRO_ACTUALS, p));
+    ASSERT_TRUE(can::unpack(p, ma)) << "Sitara must not drop 0x130 as InvalidPayload";
+    EXPECT_EQ(ma.current_cA, can::WIRE_CURRENT_LIMIT_CA);
+    EXPECT_EQ(ma.speed_rpm, -can::WIRE_SPEED_LIMIT_RPM);
+    EXPECT_EQ(ma.sensor_status, 1U);
 }
 
 TEST(MicroApp, REQ_DIV_007_FaultRampContextExpiresAfterThirtyTwoMilliseconds)

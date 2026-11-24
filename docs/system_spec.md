@@ -123,7 +123,7 @@ Under these assumptions, `R1 = |S5| / √2`. This is the only conversion in the 
 | `0x010` | Emergency stop request | Sitara → micro | event, repeated every 10 ms while active | 0 reason, 1 SM state, 2–5 reserved | — |
 | `0x011` | Emergency stop request | Micro → Sitara | event, repeated every 10 ms while active | 0 reason, 1 fault flags (as `0x030` byte 0), 2–5 reserved | — |
 | `0x020` | Sitara fault status | Sitara → micro | 10 ms + immediately on change | 0 algorithm fault bits (S7), 1 SM state, 2 CMM state, 3–4 SM fault bits (u16, §7.2), 5 active fault-response code | 50 ms |
-| `0x030` | Micro status | Micro → Sitara | 10 ms | 0 flags (bit0 lamp on, bit1 current divergence fault, bit2 speed divergence fault, bit3 reported data invalid, bit4 sensor invalid, bit5 Sitara link lost, bit6 monitor ready (§6.5), bit7 reserved), 1 current monitor state, 2 speed monitor state, 3 last reset request ID, 4 last reset result (§4.4), 5 Sitara boot ID that the stored reset result belongs to (§4.4) | 50 ms |
+| `0x030` | Micro status | Micro → Sitara | 10 ms | 0 flags (bit0 lamp on, bit1 current divergence fault, bit2 speed divergence fault, bit3 reported data invalid, bit4 sensor invalid, bit5 Sitara link lost or degraded (§6.3), bit6 monitor ready (§6.5), bit7 reserved), 1 current monitor state, 2 speed monitor state, 3 last reset request ID, 4 last reset result (§4.4), 5 Sitara boot ID that the stored reset result belongs to (§4.4) | 50 ms |
 | `0x100` | Commanded target | Sitara → micro | 10 ms | 0 mode, 1 flags, 2–3 target current i16 (0.01 A), 4–5 target speed i16 (rpm) | 50 ms |
 | `0x110` | Drive-reported actuals | Sitara → micro | 10 ms | 0–1 R1 current u16 (0.01 A, RMS), 2–3 R2 speed i16 (rpm), 4 commutator state (bits 0–3) + drive flags (bits 4–7), 5 sample age (§3) | 50 ms |
 | `0x130` | Micro-measured actuals | Micro → Sitara | 10 ms | 0–1 M1 u16 (0.01 A), 2–3 M2 i16 (rpm), 4 sensor status, 5 sample age | 50 ms |
@@ -282,6 +282,7 @@ This is a separate class with no dependency on the Sitara's acknowledgement. The
 1. Get the latest accepted R sample and its `effective_age` (§3).
 2. valid = all of these:
    - R not stale (`0x110` accepted within 50 ms), age valid and ≤ 20 ms;
+   - the drive flags in `0x110` report drive status OK (S5 validity, §2.1). Values from a drive that reports a fault are not valid feedback, even if they happen to agree;
    - the aligned M sample exists in the ring with sensor status OK (history check: is there something to compare against?);
    - the sensor's last successful acquisition was ≤ 5 ms ago, on the micro clock (freshness check: is acquisition still running?). This is checked on its own. Valid history left in the ring after acquisition stops does not satisfy it;
    - both values within A4/A5.
@@ -326,6 +327,7 @@ The lamp output is on if any of these is true:
 
 - any monitor is in Fault;
 - the Sitara link is lost (`0x200` stale for more than 300 ms);
+- the link is degraded: more than 20 drops in a second on any received ID (§4.3 rule 6), or an RX queue overflow within the last second (§4.5). This holds even while valid frames keep arriving, and clears once a full second passes without it;
 - the micro has not yet completed its first valid comparison after boot.
 
 Otherwise the micro releases its lamp request. The lamp may still be on because the Sitara is driving it (A11).
@@ -345,7 +347,10 @@ Protocol validity of `0x030` only shows that the micro is alive. It does not sho
 
 1. both sensors' last successful acquisition is ≤ 5 ms ago (§6.1);
 2. both monitors (current and speed) have completed at least one valid, agreeing comparison since boot or since their last reset;
-3. both monitors are in Healthy (not Suspect, not Fault).
+3. both monitors are in Healthy (not Suspect, not Fault);
+4. the link is not degraded (§6.3).
+
+Link lost and link degraded are both reported in `0x030` bit5. Losing ready while RUNNING raises F7 on the Sitara after 150 ms (§7.1).
 
 The Sitara sends `0x110` from INIT onward (drive disabled: R1 = 0, R2 = actual speed), so the micro can reach ready before the drive is enabled. The Sitara uses ready as an entry condition (INIT → STANDBY, STANDBY → RUNNING) and supervises its loss while running (§7.1).
 
@@ -503,9 +508,9 @@ Every requirement has at least one test that checks the observable outcome, not 
 | REQ-DIV-003 | Divergence ≥ 100 ms → Fault; invalid ≥ 50 ms → Fault; a mixture cannot remain in Suspect for ever. |
 | REQ-DIV-004 | Fault is latched. It clears only on a reset request after 500 ms healthy. |
 | REQ-DIV-005 | The lamp follows the conditions in §6.3. |
-| REQ-DIV-006 | Sample validity needs both an aligned historical sample and a sensor acquisition ≤ 5 ms ago. If acquisition stops while the ring still holds valid history, the data becomes invalid and the monitor faults within 50 ms (§6.1). |
+| REQ-DIV-006 | Sample validity needs both an aligned historical sample and a sensor acquisition ≤ 5 ms ago. If acquisition stops while the ring still holds valid history, the data becomes invalid and the monitor faults within 50 ms (§6.1). Reported data is valid only with drive status OK in `0x110`. |
 | REQ-DIV-007 | The fault-ramp current allowance (12 A, cap 20 A) applies only while an accepted `0x020` or `0x010` from the last 32 ms shows FAULT/SAFE_STOP; otherwise the normal allowance applies. A fault ramp at R_F does not raise a micro divergence; the same ramp outside that context does (§6.1). |
-| REQ-DIV-008 | Monitor ready (`0x030` bit6) is set only when sensors are fresh, both monitors have had a valid agreeing comparison and both are Healthy (§6.5). |
+| REQ-DIV-008 | Monitor ready (`0x030` bit6) is set only when sensors are fresh, both monitors have had a valid agreeing comparison, both are Healthy and the link is not degraded (§6.5). |
 | REQ-SM-001 | The state machine starts in INIT; INIT has a 2 s timeout. |
 | REQ-SM-002 | The operating mode is chosen only in STANDBY. A Torque ↔ Speed request in RUNNING is rejected, the running mode and last valid command are kept, and the rejection is counted (§7.1.1). |
 | REQ-SM-003 | Commands are clamped and rate-limited (A8/A9). |

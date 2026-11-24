@@ -535,6 +535,21 @@ TEST(StateMachine, REQ_SM_005_ResetBeforeFiveHundredMsOfClearIsNotEnough)
     EXPECT_EQ(r.sm.state(), SmState::Standby);
 }
 
+TEST(StateMachine, REQ_SM_005_ResetRequestOutsideFaultIsIgnoredAndDoesNotArmALaterFault)
+{
+    SmRig r;
+    r.toRunningTorque(5000);
+    r.sm.requestReset(); // RUNNING: must not stay armed
+    r.step();
+    r.in.algo.faults.bits = ALGO_FAULT_HEARTBEAT;
+    r.step();
+    EXPECT_EQ(r.sm.state(), SmState::Fault);
+    EXPECT_FALSE(r.out.cmm_reset_request);
+    r.in.algo.faults.bits = 0;
+    r.step(1000);
+    EXPECT_EQ(r.sm.state(), SmState::Fault) << "no auto-recovery without a reset request made in FAULT";
+}
+
 TEST(StateMachine, REQ_SM_005_ResetIsNotAcceptedWhileTheConditionPersists)
 {
     SmRig r;
@@ -781,6 +796,22 @@ TEST(StateMachine, REQ_SM_014_AnOutOfRangeAlgorithmReferenceIsNeverUsedAsTheRamp
         EXPECT_EQ(r.sm.state(), SmState::Fault);
         EXPECT_FALSE(r.sm.faultStopActive()) << "S4 = " << s4;
     }
+}
+
+TEST(StateMachine, REQ_SM_014_S4InvalidInTheFaultCycleGivesImmediateDisableEvenAfterAnEarlierValidS4)
+{
+    // A valid 50 A reference first; then S4 goes out of range in the cycle the fault arrives.
+    // The older valid S4 must not be used as the ramp start (§7.2 rules 3 and 5).
+    SmRig r;
+    r.toRunningTorque(5000);
+    ASSERT_EQ(r.out.algo_cmd.current_cA, 5000);
+    r.in.algo.current_ref_cA = 31000;   // invalid in this cycle (the rig's echo is bypassed)
+    r.in.micro.heartbeat_valid = false; // F7: would be a controlled ramp
+    r.out = r.sm.step(r.t++, r.in);
+    EXPECT_EQ(r.sm.state(), SmState::Fault);
+    EXPECT_FALSE(r.sm.faultStopActive());
+    EXPECT_EQ(r.out.algo_cmd.current_cA, 0);
+    EXPECT_EQ(r.out.algo_cmd.flags, ALGO_FLAG_DISABLE);
 }
 
 TEST(FaultManager, REQ_SM_005_ClearTimerOnlyRunsWhileNoConditionIsActive)

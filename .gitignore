@@ -21,3 +21,7 @@ _notes/
 
 # Local editor/agent config
 .claude/
+
+# Python bytecode
+__pycache__/
+*.pyc
