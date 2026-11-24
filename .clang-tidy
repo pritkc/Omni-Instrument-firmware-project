@@ -1,0 +1,23 @@
+# Gate 9. Checks chosen for firmware-style code; each disabled check has a reason.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  performance-*,
+  readability-container-size-empty,
+  -bugprone-easily-swappable-parameters,
+  -cert-err58-cpp,
+  -bugprone-narrowing-conversions,
+  -bugprone-switch-missing-default-case,
+  -bugprone-signed-bitwise,
+  -performance-enum-size,
+  -clang-analyzer-optin.performance.Padding
+# easily-swappable-parameters: API structs and (id, mask, boot) argument lists are intentional.
+# cert-err58-cpp: no exceptions in this code base (-fno-exceptions).
+# bugprone-narrowing-conversions: duplicates -Wconversion, which is already -Werror.
+# switch-missing-default-case: enum switches are exhaustive; -Wswitch catches additions.
+WarningsAsErrors: ''
+HeaderFilterRegex: '(common|micro|sitara)/.*include'
+# signed-bitwise: operands are uint8_t/uint16_t promoted to int; values are never negative.
+# enum-size / Padding: memory-layout hints, irrelevant at this object size (no heap, few instances).

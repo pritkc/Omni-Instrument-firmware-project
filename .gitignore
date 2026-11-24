@@ -1,0 +1,20 @@
+# Build output
+build/
+out/
+
+# OS / editor noise
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Coverage / fuzz artefacts
+*.profraw
+*.profdata
+crash-*
+leak-*
+timeout-*
+
+# Private working notes and session history: kept locally, not part of the submission
+_notes/
+.specstory/
