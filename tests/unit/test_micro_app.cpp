@@ -46,6 +46,7 @@ public:
         da.current_cA = static_cast<uint16_t>(reported_a * 100.0F);
         da.speed_rpm = static_cast<int16_t>(reported_rpm);
         da.age = reported_age;
+        da.drive_flags = drive_flags;
         micro.onCanFrame(can::encodeFrame(can::ID_DRIVE_ACTUALS, can::pack(da), ctr_actuals++), now);
         if (now % 100U == 0U) {
             micro.onCanFrame(can::encodeFrame(can::ID_HEARTBEAT_SITARA, can::pack(can::Heartbeat{now, 1, 1}), ctr_hb++),
@@ -93,6 +94,7 @@ public:
     float reported_a = 70.71F;
     float reported_rpm = 1000.0F;
     uint8_t reported_age = 1;
+    uint8_t drive_flags = can::DRIVE_FLAGS_STATUS_OK;
     uint8_t ctr_actuals = 0;
     uint8_t ctr_hb = 0;
 };
@@ -218,6 +220,78 @@ TEST(MicroApp, REQ_DIV_005_SitaraHeartbeatLossRaisesTheLinkLostLamp)
     EXPECT_TRUE(r.micro.linkLost());
     EXPECT_TRUE(r.micro.lampRequested());
     EXPECT_NE(r.status().flags & can::MS_LINK_LOST, 0);
+}
+
+TEST(MicroApp, REQ_DIV_008_DriveStatusNotOkAtStartUpKeepsTheMicroNotReadyWithTheLampOn)
+{
+    // Matching values (0 A, 0 rpm) but every drive flag cleared: R1/R2 are not valid feedback.
+    MicroRig r;
+    r.drive_flags = 0;
+    r.sensor_a = 0.0F;
+    r.sensor_rpm = 0.0F;
+    r.reported_a = 0.0F;
+    r.reported_rpm = 0.0F;
+    r.run(300);
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    EXPECT_NE(r.status().flags & can::MS_REPORTED_INVALID, 0);
+    EXPECT_EQ(r.status().flags & can::MS_MONITOR_READY, 0);
+}
+
+TEST(MicroApp, REQ_DIV_006_DriveStatusLostAfterNormalOperationFaultsAsDataInvalid)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    r.drive_flags = 0; // drive reports a fault; the values themselves still agree
+    r.run(20);
+    EXPECT_FALSE(r.micro.monitorReady()) << "not ready as soon as the comparison is invalid";
+    r.run(60);
+    EXPECT_TRUE(r.micro.currentMonitor().inFault());
+    EXPECT_EQ(r.micro.currentMonitor().reason(), FaultReason::DataInvalid);
+    EXPECT_TRUE(r.micro.lampRequested());
+}
+
+TEST(MicroApp, REQ_CAN_004_CorruptFramesAboveTheDropLimitRaiseLinkDegradedWhileValidTrafficContinues)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    ASSERT_FALSE(r.micro.lampRequested());
+    // 30 corrupt 0x110 frames (bad CRC) within one second, valid traffic keeps flowing.
+    for (uint8_t i = 0; i < 30; ++i) {
+        can::Frame f = can::encodeFrame(can::ID_DRIVE_ACTUALS, can::Payload{}, i);
+        f.data[can::PAYLOAD_LEN + 1] = static_cast<uint8_t>(f.data[can::PAYLOAD_LEN + 1] ^ 0xFFU);
+        r.micro.onCanFrame(f, r.now);
+        r.run(10);
+    }
+    EXPECT_FALSE(r.micro.linkLost()) << "valid traffic continued: this is not a timeout";
+    EXPECT_TRUE(r.micro.linkDegraded());
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    EXPECT_NE(r.status().flags & can::MS_LINK_LOST, 0);
+    // Once the drop window passes with clean traffic the condition clears.
+    r.run(1100);
+    EXPECT_FALSE(r.micro.linkDegraded());
+    EXPECT_TRUE(r.micro.monitorReady());
+}
+
+TEST(MicroApp, REQ_CAN_004_RxQueueOverflowRaisesLinkDegradedForOneSecond)
+{
+    MicroRig r;
+    r.run(200);
+    ASSERT_TRUE(r.micro.monitorReady());
+    for (uint8_t i = 0; i < 33; ++i) { // one more than the queue holds
+        r.micro.onCanFrame(can::encodeFrame(0x7FF, can::Payload{}, i), r.now);
+    }
+    ASSERT_EQ(r.micro.rxQueueOverflows(), 1U);
+    r.run(20);
+    EXPECT_TRUE(r.micro.linkDegraded());
+    EXPECT_FALSE(r.micro.monitorReady());
+    EXPECT_TRUE(r.micro.lampRequested());
+    r.run(1000);
+    EXPECT_FALSE(r.micro.linkDegraded());
+    EXPECT_TRUE(r.micro.monitorReady());
 }
 
 TEST(MicroApp, TransmitsHeartbeatAndMicroActuals)

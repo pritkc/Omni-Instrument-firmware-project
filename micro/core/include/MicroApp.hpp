@@ -39,6 +39,7 @@ public:
     bool lampRequested() const { return lamp_on_; }
     bool monitorReady() const { return ready_; }
     bool linkLost() const { return link_lost_; }
+    bool linkDegraded() const { return link_degraded_; }
     const DivergenceMonitor& currentMonitor() const { return current_monitor_; }
     const DivergenceMonitor& speedMonitor() const { return speed_monitor_; }
     uint32_t rxQueueOverflows() const { return rx_overflows_; }
@@ -67,6 +68,8 @@ private:
     std::size_t q_head_ = 0;
     std::size_t q_count_ = 0;
     uint32_t rx_overflows_ = 0;
+    bool overflow_seen_ = false;
+    uint32_t last_overflow_ms_ = 0;
 
     std::array<can::RxChannel, CH_COUNT> channels_;
     std::array<uint8_t, 4> tx_counters_{};
@@ -102,6 +105,7 @@ private:
     bool lamp_on_ = true; // on until the first valid comparison (§6.3)
     bool ready_ = false;
     bool link_lost_ = true;
+    bool link_degraded_ = false;
 };
 
 } // namespace omni::micro

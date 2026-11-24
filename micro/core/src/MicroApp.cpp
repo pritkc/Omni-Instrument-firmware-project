@@ -57,7 +57,9 @@ const can::RxChannel& MicroApp::channel(uint16_t id) const
 void MicroApp::onCanFrame(const can::Frame& frame, uint32_t rx_time_ms)
 {
     if (q_count_ >= RX_QUEUE_DEPTH) {
-        ++rx_overflows_; // counted; surfaces as link degraded
+        ++rx_overflows_; // counted, and raises link degraded for DROP_WINDOW_MS (§4.5)
+        overflow_seen_ = true;
+        last_overflow_ms_ = rx_time_ms;
         return;
     }
     const std::size_t tail = (q_head_ + q_count_) % RX_QUEUE_DEPTH;
@@ -223,14 +225,24 @@ void MicroApp::task10ms(uint32_t now_ms)
     }
 
     link_lost_ = channels_[CH_HEARTBEAT].isStale(now_ms);
+    // Link degraded (§4.3 rule 6, §4.5): > 20 drops/s on any ID, or an RX queue overflow
+    // in the last second. Valid traffic still flowing does not hide it.
+    bool degraded = overflow_seen_ && (now_ms - last_overflow_ms_) < can::RxChannel::DROP_WINDOW_MS;
+    for (const can::RxChannel& ch : channels_) {
+        degraded = degraded || ch.linkDegraded(now_ms);
+    }
+    link_degraded_ = degraded;
 
     // 2. Validity of the comparison (§6.1).
     const bool reported_fresh = have_actuals_ && !channels_[CH_ACTUALS].isStale(now_ms);
     const EffectiveAge age = reported_fresh ? effectiveAge(actuals_.age, now_ms, actuals_rx_ms_) : EffectiveAge{};
     const bool sensor_fresh = sensor_ever_ok_ && (now_ms - sensor_last_ok_ms_) <= SENSOR_FRESH_MS;
+    // R1/R2 come from the drive's feedback, which is only valid with drive status OK (§2.1 S5).
+    const bool drive_ok = (actuals_.drive_flags & can::DRIVE_FLAGS_STATUS_OK) != 0U;
+    const bool reported_valid = reported_fresh && age.valid && drive_ok;
 
     SensorSample aligned{};
-    const bool have_aligned = reported_fresh && age.valid && ring_.lookup(now_ms - age.age_ms, aligned) && aligned.ok;
+    const bool have_aligned = reported_valid && ring_.lookup(now_ms - age.age_ms, aligned) && aligned.ok;
 
     const float r_current = static_cast<float>(actuals_.current_cA) * 0.01F;
     const float r_speed = static_cast<float>(actuals_.speed_rpm);
@@ -259,18 +271,18 @@ void MicroApp::task10ms(uint32_t now_ms)
     if (both_compared) {
         first_comparison_done_ = true;
     }
-    ready_ = sensor_fresh && both_compared && current_monitor_.state() == MonitorState::Healthy &&
+    ready_ = sensor_fresh && !link_degraded_ && both_compared && current_monitor_.state() == MonitorState::Healthy &&
              speed_monitor_.state() == MonitorState::Healthy;
     const bool any_fault = current_monitor_.inFault() || speed_monitor_.inFault();
-    lamp_on_ = any_fault || link_lost_ || !first_comparison_done_;
+    lamp_on_ = any_fault || link_lost_ || link_degraded_ || !first_comparison_done_;
 
     // 4. Transmit 0x030, 0x130, and 0x011 while any monitor is in Fault.
     can::MicroStatus st;
     st.flags = static_cast<uint8_t>(
         (lamp_on_ ? can::MS_LAMP_ON : 0U) | (current_monitor_.inFault() ? can::MS_CURRENT_FAULT : 0U) |
         (speed_monitor_.inFault() ? can::MS_SPEED_FAULT : 0U) |
-        ((reported_fresh && age.valid) ? 0U : can::MS_REPORTED_INVALID) | (sensor_fresh ? 0U : can::MS_SENSOR_INVALID) |
-        (link_lost_ ? can::MS_LINK_LOST : 0U) | (ready_ ? can::MS_MONITOR_READY : 0U));
+        (reported_valid ? 0U : can::MS_REPORTED_INVALID) | (sensor_fresh ? 0U : can::MS_SENSOR_INVALID) |
+        ((link_lost_ || link_degraded_) ? can::MS_LINK_LOST : 0U) | (ready_ ? can::MS_MONITOR_READY : 0U));
     st.current_state = static_cast<uint8_t>(current_monitor_.state());
     st.speed_state = static_cast<uint8_t>(speed_monitor_.state());
     if (record_valid_) {

@@ -57,9 +57,12 @@ constexpr uint8_t MS_CURRENT_FAULT = 0x02;
 constexpr uint8_t MS_SPEED_FAULT = 0x04;
 constexpr uint8_t MS_REPORTED_INVALID = 0x08;
 constexpr uint8_t MS_SENSOR_INVALID = 0x10;
-constexpr uint8_t MS_LINK_LOST = 0x20;
+constexpr uint8_t MS_LINK_LOST = 0x20; // Sitara link lost (0x200 stale) or degraded (drops / RX overflow)
 constexpr uint8_t MS_MONITOR_READY = 0x40;
 constexpr uint8_t MS_RESERVED_MASK = 0x80;
+
+// 0x110 byte 4 bits 4-7: drive flags, the low nibble of the Sitara's AlgoActuals.flags.
+constexpr uint8_t DRIVE_FLAGS_STATUS_OK = 0x04; // drive status word reports no drive fault (S5 validity, §2.1)
 
 // Reset results in 0x030 byte 4 (spec §4.4)
 constexpr uint8_t RESET_NONE = 0;

@@ -122,7 +122,7 @@ private:
     uint32_t ready_lost_since_ms_ = 0;
 
     // Fault-stop override ramp.
-    bool have_valid_s4_ = false;
+    bool s4_valid_this_cycle_ = false; // S4 valid in the current step (§7.2 rule 3)
     float last_valid_s4_a_ = 0.0F;
     bool fault_stop_active_ = false;
     float ramp_a_ = 0.0F;

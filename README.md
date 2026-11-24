@@ -13,7 +13,7 @@ Submission for the Firmware Engineering Assessment ([brief PDF](brief/Firmware_P
 ## Build and run
 
 ```bash
-cmake --preset dev && cmake --build --preset dev && ctest --preset dev   # build + all 191 tests
+cmake --preset dev && cmake --build --preset dev && ctest --preset dev   # build + all 196 tests
 tools/run_all_gates.sh                                                     # every quality gate
 ```
 
@@ -51,7 +51,8 @@ More terms and every symbol (S4, F5, P2, A10, …): [glossary](docs/glossary.md)
 | Term | Meaning here |
 |---|---|
 | Sitara | The Linux processor (4 × 400 MHz) that runs the existing control algorithm. Our state machine runs here too. |
-| Control algorithm (motor commutator) | Existing code we may not change. It takes a current (torque) or speed command, drives the motor through the drive over EtherCAT, and returns actual current, speed and 3 fault bits. |
+| Control algorithm | Existing software on the Sitara. It takes a current (torque) or speed command, drives the motor through the drive over EtherCAT, and returns actual current, speed and 3 fault bits. We wrap it rather than rewrite it. |
+| Motor commutator (motor drive) | Separate hardware on EtherCAT that switches the motor current. Its interface is fixed; all Sitara firmware may change. |
 | Target Handler | Higher-level software that sends a torque or speed target every 100 ms. |
 | State machine around the algorithm | The algorithm only follows commands. The state machine adds the rules: start-up checks (INIT), idle (STANDBY), RUNNING, a normal stop (STOPPING), a recoverable FAULT, and SAFE_STOP (latched until restart). It validates and rate-limits each command and picks the fault response. |
 | CMM (CurrentMismatchMonitor) | The class in the supplied header. On the Sitara, it compares the current the algorithm asked for with the current the drive reports and latches a fault if they differ by > 2 A for 100 ms. |
@@ -113,7 +114,7 @@ Full answer: [`docs/Q4_validation_plan.md`](docs/Q4_validation_plan.md)
 
 ## Results
 
-* 191 tests pass: 153 unit, 38 SIL fault scenarios. 52 of 53 requirements have passing tests ([requirement matrix](docs/requirement_matrix.md)); the remaining one applies only to a threaded runner.
+* 196 tests pass: 158 unit, 38 SIL fault scenarios. 52 of 53 requirements have passing tests ([requirement matrix](docs/requirement_matrix.md)); the remaining one applies only to a threaded runner.
 * 100 % line and branch coverage of the logic libraries. ASan/UBSan, clang-tidy and cppcheck are clean, and libFuzzer runs on the CAN decoder. All gates run in CI ([quality gates](docs/quality.md)).
 * Worst-case fault-to-safe times, from detection to drive output off: [Q1 §5](docs/Q1_architecture.md#5-worst-case-fault-to-safe-timing).
 

@@ -24,8 +24,8 @@ The micro owns the check, independently of the Sitara (it does not depend on the
 4. Tolerance: `abs + rel × min(|R|, |M|) + slew allowance`, capped (current 2 A + 10 % + 2 A, cap 10 A; speed 50 rpm + 5 % + 20 rpm, cap 500 rpm). The smaller magnitude is used so a wrong value cannot widen its own tolerance; the allowances are constants, never calculated from live measurements.
 5. Timers: Healthy → Suspect on a divergent *or* invalid sample; invalid for 50 ms, or abnormal (divergent or invalid) for 100 ms → Fault. Alternating bad samples still fault within 100 ms.
 6. Fault is latched. On entry the lamp is switched on in the same cycle, `0x030` flags are set and `0x011` repeats every 10 ms. It clears only through the reset handshake after ≥ 500 ms of valid agreement.
-7. The lamp also comes on when any monitor faults, when the Sitara link is lost (no `0x200` for 300 ms), and until the first valid comparison after boot.
-8. Monitor ready (`0x030` bit 6) is set only with fresh sensors, a valid agreeing comparison on both monitors and both Healthy. The Sitara will not run without it, so a dead monitor can never look like a healthy one.
+7. The lamp also comes on when any monitor faults, when the Sitara link is lost (no `0x200` for 300 ms) or degraded (> 20 bad frames/s, or an RX queue overflow, even while good frames still arrive), and until the first valid comparison after boot. Reported values count as valid only when the drive flags in `0x110` say drive status OK.
+8. Monitor ready (`0x030` bit 6) is set only with fresh sensors, a valid agreeing comparison on both monitors, both Healthy and the link not degraded. The Sitara will not run without it, so a dead monitor can never look like a healthy one.
 
 During a Sitara fault ramp (3000 A/s, faster than normal slew) the micro widens its current allowance to 12 A (cap 20 A) *only* while an accepted `0x020`/`0x010` from the last 32 ms reports FAULT/SAFE_STOP (SIL_029/031). Residual risk: a faulty Sitara stuck reporting FAULT keeps the wider tolerance; the monitor still trips above 20 A.
 

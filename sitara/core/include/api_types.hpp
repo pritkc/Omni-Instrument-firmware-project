@@ -24,7 +24,7 @@ constexpr uint8_t ALGO_FLAG_DISABLE = 0x02;    // request drive output disable
 // AlgoActuals.flags (the low nibble is forwarded as "drive flags" in 0x110)
 constexpr uint8_t DRIVE_FLAG_OP = 0x01;              // EtherCAT in OP
 constexpr uint8_t DRIVE_FLAG_OUTPUT_DISABLED = 0x02; // status word: output disabled
-constexpr uint8_t DRIVE_FLAG_STATUS_OK = 0x04;
+constexpr uint8_t DRIVE_FLAG_STATUS_OK = 0x04;       // same bit as can::DRIVE_FLAGS_STATUS_OK in 0x110
 
 // AlgoFaults.bits (S7)
 constexpr uint8_t ALGO_FAULT_HEARTBEAT = 0x01;

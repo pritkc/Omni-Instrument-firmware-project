@@ -56,7 +56,7 @@ Receiver rules, in order: DLC → CRC → counter → payload validation → tim
 
 * Counter: duplicate → drop; forward gap ≤ 10 → accept and count the lost frames; anything else → old/out-of-order, dropped; three consecutive consistent old-looking frames mean a peer restart and the counter re-synchronises. After an RX timeout the counter is not trusted.
 * Payload validation: enum range, reserved bytes/bits zero, A4/A5 range. This only checks the frame is well formed; it does not judge command parameters (a reset with a bad target mask is answered `REJECTED_INVALID`, not dropped).
-* Only accepted frames refresh a timeout: 50 ms for status/data, 300 ms for heartbeats. More than 20 drops/s on an ID raises "link degraded" (F12). More than 3 bus-offs in 10 s also raises F12 (the bus-off recovery itself is platform code and is a stated assumption).
+* Only accepted frames refresh a timeout: 50 ms for status/data, 300 ms for heartbeats. More than 20 drops/s on an ID, or an RX queue overflow, raises "link degraded": F12 on the Sitara; on the micro, lamp on and monitor ready withdrawn (`0x030` bit5). More than 3 bus-offs in 10 s also raises F12 (the bus-off recovery itself is platform code and is a stated assumption).
 
 Sample age keeps the micro's comparison aligned in time:
 
