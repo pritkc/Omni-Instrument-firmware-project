@@ -1,0 +1,42 @@
+# Required SIL scenarios for Gate 3 (one line each: ID  description).
+# A scenario counts as implemented when a registered test name contains its ID
+# followed by an underscore, e.g. TEST(SilStateMachine, SIL_001_StartRunStop).
+# Gate 3 is PASS only when every ID below is registered AND all of them pass.
+SIL_001  start -> run -> stop (torque mode)
+SIL_002  Torque <-> Speed request in RUNNING rejected, mode kept; persisting 300 ms -> F4
+SIL_003  Target Handler silent 300 ms -> F4 controlled ramp
+SIL_004  F1 algorithm heartbeat fault -> immediate disable
+SIL_005  F2 current-measurement fault -> immediate disable
+SIL_006  F3 speed-measurement fault: speed mode immediate, torque mode ramp
+SIL_007  CMM mismatch -> lamp -> ack edge -> healthy -> reset -> Normal
+SIL_008  CMM stale ack ignored; no ack within 500 ms -> ShutdownLatched
+SIL_009  CMM relapse after resolve deadline -> ShutdownLatched
+SIL_010  micro current divergence -> Fault -> F6
+SIL_011  micro speed divergence -> Fault -> F6
+SIL_012  normal ramp with aged samples -> no false divergence
+SIL_013  sample age > 20 ms -> invalid -> micro Fault within 50 ms
+SIL_014  CRC error frame dropped and counted
+SIL_015  frame under wrong ID rejected (CRC covers ID)
+SIL_016  duplicate frame dropped
+SIL_017  counter gap counted as lost frames
+SIL_018  peer restart -> counter resync
+SIL_019  reset APPLIED
+SIL_020  reset REJECTED_NOT_HEALTHY, nothing reset
+SIL_021  repeated reset request returns stored result
+SIL_022  unexpected current in STANDBY -> F11
+SIL_023  3 FAULT entries within 10 s -> SAFE_STOP (latched)
+SIL_024  time wrap at 2^32 ms during debounce, ack wait and resolve wait
+SIL_025  transport-invalid reset dropped (no result); bad target mask -> REJECTED_INVALID
+SIL_026  Sitara restart reusing request ID, 0x300 before 0x200 -> evaluated as new
+SIL_027  torque Off -> current ramp -> STANDBY while shaft still turns
+SIL_028  speed Off -> STANDBY below 50 rpm; speed not falling -> F13 at deadline
+SIL_029  full-scale fault ramp <= 100 ms with no F11 and no micro divergence
+SIL_030  drive ignores fault ramp -> F11 within ~250 ms
+SIL_031  R_F ramp outside micro fault-ramp context -> micro divergence
+SIL_032  sensor acquisition stops while ring holds valid history -> invalid -> Fault in 50 ms
+SIL_033  disable not confirmed within 10 ms -> F14 -> process data stopped -> SAFE_STOP
+SIL_034  4 bus-offs within 10 s -> F12
+SIL_035  age-carrying frame delayed 30 ms before reception -> not accepted as fresh
+SIL_036  request B -> heartbeat B -> repeated request B returns original result, no re-evaluation
+SIL_037  F4 in speed mode -> fault-stop override ramps current to 0, speed loop cannot counteract, disable by deadline
+SIL_038  heartbeats and status valid but no sensor samples -> never RUNNING; ready lost > 150 ms in RUNNING -> F7
