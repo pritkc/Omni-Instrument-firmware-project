@@ -1,6 +1,6 @@
-# Q4: Software validation plan (SIL + HIL)
+# Validation plan: SIL and HIL
 
-Brief asks: the infrastructure to validate all firmware, what the testers look like (HIL and SIL architecture), the hardware to buy/set up and the software to write.
+> Brief, question 4: the infrastructure to validate all firmware, what the testers look like (HIL and SIL architecture), the hardware to buy/set up and the software to write.
 
 The SIL half is built ([`tests/sil/`](../tests/sil/), runs in CI); the HIL half is a proposal. Symbols (S4, F5, A10, Q-2, …) are explained in the [glossary](glossary.md).
 
@@ -27,7 +27,7 @@ SIL cannot validate the models it is built on (the 2-cycle reference-to-feedback
 ```
 
 * Same code as the target: the Sitara and micro cores are compiled unchanged; only time and I/O are faked. There is no wall-clock, so every scenario is reproducible and fast (the whole suite runs in seconds).
-* Transport contract enforced exactly: `InMemoryCanBus` discards, counts and never delivers a late age-carrying frame (REQ-AGE-004).
+* Transport contract enforced exactly: `InMemoryCanBus` discards, counts and never delivers a late age-carrying frame.
 * Scenario list: [`tests/sil/scenarios.txt`](../tests/sil/scenarios.txt) lists SIL_001 … SIL_038 and is the only list. The SIL gate (G3) passes only if every ID is registered as a test and all pass; otherwise it reports `PARTIAL` or `NOT IMPLEMENTED`.
 * What they check: observable outcomes with timing, for example SIL_003 (Target Handler silent → controlled ramp ≤ R_F), SIL_010/011 (divergence → lamp → F6), SIL_029 (full-scale fault ramp ≤ 100 ms with no F11 and no false divergence), SIL_030 (drive ignores the ramp → F11 within ~250 ms), SIL_033 (disable not confirmed → F14 → process data stopped → SAFE_STOP), SIL_035 (a 30 ms-late frame is never accepted as fresh), SIL_019-021/025/026/036 (reset handshake), SIL_024 (clock wrap).
 * Also in CI: unit tests per module (boundary cases in spec §5.5), a requirement-trace script (every REQ referenced), ASan/UBSan, clang-tidy, cppcheck, coverage (100 % lines and branches of the logic libraries), and target object builds (Cortex-M4F, AArch64). A libFuzzer harness on the frame decoder (`tests/fuzz/`, `tools/fuzz.sh`) checks "never accepts a bad CRC", single-bit-flip rejection, canonical unpack/pack and the receiver rules on arbitrary bytes.
@@ -57,6 +57,8 @@ python3 tools/plot_sil.py build/sil-trace docs/img
 ```
 
 Requirement → test → result: [`requirement_matrix.md`](requirement_matrix.md) (53 requirements, 52 with passing tests; the remaining one applies only to a threaded runner). CI regenerates it from the ctest JUnit output on every push and uploads it with the plots as the `test-evidence` artifact.
+
+[Checked by](requirement_matrix.md): REQ-AGE-004
 
 ## 3. HIL (proposed)
 
@@ -157,7 +159,7 @@ def test_sil_010_current_divergence(rig):
         rig.wait_state("FAULT", timeout_s=1)
 
     lamp_ms = cap.delay("inject", "lamp", edge="rising")
-    assert 100 <= lamp_ms <= 130                       # bound from scenarios.txt / Q1 §5
+    assert 100 <= lamp_ms <= 130                       # bound from scenarios.txt
     assert rig.can.last("0x020").fault_bits & F6
     assert rig.can.count("0x011") >= 1
 ```

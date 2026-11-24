@@ -14,8 +14,8 @@ import sys
 
 SM = {0: "INIT", 1: "STANDBY", 2: "RUNNING", 3: "STOPPING", 4: "FAULT", 5: "SAFE_STOP"}
 MON = {0: "Healthy", 1: "Suspect", 2: "Fault"}
-INK, MUTED, GRID, BG = "#0b0b0b", "#52514e", "#e6e5e0", "#fcfcfb"
-BLUE, ORANGE, RED = "#2a6fdb", "#d9822b", "#c23b22"
+INK, MUTED, GRID, BG = "#111111", "#666666", "#e5e5e5", "#ffffff"
+SERIES, ACCENT, MARK = "#111111", "#e8590c", "#e8590c"
 
 W, LEFT, RIGHT, TOP = 820, 170, 30, 40
 PLOT_H, LANE_H, AXIS_H = 160, 30, 46
@@ -81,12 +81,12 @@ class Svg:
         for a, b, v in segs:
             x0, x1 = self.x(a), self.x(b)
             if names is None:
-                fill = BLUE if v else GRID
+                fill = SERIES if v else GRID
                 self.add(f'<rect x="{x0:.1f}" y="{y0 + 6}" width="{x1 - x0:.1f}" height="16" fill="{fill}"/>')
             else:
-                fill = {0: GRID, 1: "#f3d9b8", 2: "#f0b8ad"}.get(int(v) % 3, GRID) if names is MON else GRID
+                fill = {0: GRID, 1: "#fbe3d3", 2: "#f5c2c0"}.get(int(v) % 3, GRID) if names is MON else GRID
                 if names is SM and SM.get(int(v)) in ("FAULT", "SAFE_STOP"):
-                    fill = "#f0b8ad"
+                    fill = "#f5c2c0"
                 self.add(f'<rect x="{x0:.1f}" y="{y0 + 6}" width="{x1 - x0:.1f}" height="16" fill="{fill}" '
                          f'stroke="{BG}"/>')
                 if x1 - x0 > 40:
@@ -96,11 +96,11 @@ class Svg:
         x = self.x(t)
         anchor, dx = ("end", -4) if x > W - RIGHT - 260 else ("start", 4)
         self.add(f'<text x="{x + dx:.1f}" y="{TOP + PLOT_H - 8 - row * 15}" text-anchor="{anchor}" '
-                 f'fill="{RED}">{text}</text>')
+                 f'fill="{MARK}">{text}</text>')
 
     def marker(self, t, text, row):
         x = self.x(t)
-        self.add(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{TOP}" y2="{self.lane_y}" stroke="{RED}" '
+        self.add(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{TOP}" y2="{self.lane_y}" stroke="{MARK}" '
                  'stroke-dasharray="4 3"/>')
         self.label(t, text, row)
 
@@ -124,8 +124,8 @@ def sil_010(rows, out):
     end = min(inj + 140, int(rows[-1]["t_ms"]))
     win = [r for r in rows if inj - 20 <= r["t_ms"] <= end]
     s = Svg("SIL_010: micro's current sensor reads half, lamp on, Sitara F6", inj - 20, end, 4)
-    s.analog(win, [("reported_rms_a", "reported by drive (R1)", BLUE),
-                   ("measured_rms_a", "measured by micro (M1)", ORANGE)], "RMS phase current (A)", 50)
+    s.analog(win, [("reported_rms_a", "reported by drive (R1)", SERIES),
+                   ("measured_rms_a", "measured by micro (M1)", ACCENT)], "RMS phase current (A)", 50)
     s.lane(win, "cur_monitor", "micro current monitor", MON)
     s.lane(win, "lamp", "fault lamp")
     s.lane(win, "sm_state", "Sitara state", SM)
@@ -142,7 +142,7 @@ def sil_029(rows, out):
     off = first(rows, lambda r: r["output_disabled"] == 1, f4)
     win = [r for r in rows if f4 - 40 <= r["t_ms"] <= f4 + 160]
     s = Svg("SIL_029: Target Handler silent, full-scale fault ramp (300 A)", f4 - 40, f4 + 160, 3)
-    s.analog(win, [("drive_iq_a", "drive current", BLUE)], "current (A)", 300)
+    s.analog(win, [("drive_iq_a", "drive current", SERIES)], "current (A)", 300)
     s.lane(win, "sm_state", "Sitara state", SM)
     s.lane(win, "cur_monitor", "micro current monitor", MON)
     s.lane(win, "output_disabled", "drive output disabled")
@@ -160,7 +160,7 @@ def sil_033(rows, out):
     end = min(f1 + 15, int(rows[-1]["t_ms"]))
     win = [r for r in rows if f1 - 5 <= r["t_ms"] <= end]
     s = Svg("SIL_033: drive ignores the disable, F14 stops process data, SAFE_STOP", f1 - 5, end, 4)
-    s.analog(win, [("drive_iq_a", "drive current", BLUE)], "current (A)", 60)
+    s.analog(win, [("drive_iq_a", "drive current", SERIES)], "current (A)", 60)
     s.lane(win, "sm_state", "Sitara state", SM)
     s.lane(win, "disable_req", "disable requested")
     s.lane(win, "process_data", "EtherCAT process data")

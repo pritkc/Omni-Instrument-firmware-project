@@ -1,6 +1,6 @@
 # System Specification: Motor Control State Machine, CAN Link and Monitors
 
-For: reference. The Q1-Q4 documents answer the brief; this file holds the exact rules they cite, and the tests check against its requirement IDs.
+For: reference. The four answer documents (state machine, CAN protocol, monitor, validation) answer the brief; this file holds the exact rules they cite, and the tests check against its requirement IDs.
 
 | To check | Read |
 |---|---|
@@ -23,9 +23,9 @@ Numbers the brief does not give are design values, to be confirmed against the r
 
 | ID | Assumption | Value | Basis / how it gets confirmed |
 |---|---|---|---|
-| A1 | Control-algorithm period | 1 ms | The brief gives a *typical execution time* of 100 µs, not a period. 1 ms ≈ 10% load on one core. WCET must be measured on target. |
+| A1 | Control-algorithm period | 1 ms | The brief gives a *typical execution time* of 100 µs, not a period. 1 ms ≈ 10 % load on one core. WCET must be measured on target. |
 | A2 | EtherCAT cycle, synchronised with A1 | 1 ms | Typical for this class of drive. |
-| A3 | CAN physical layer | Classic CAN 2.0A, 11-bit IDs, 500 kbit/s, 120 Ω termination at each end | Bus load ≈ 14% (§4.6). |
+| A3 | CAN physical layer | Classic CAN 2.0A, 11-bit IDs, 500 kbit/s, 120 Ω termination at each end | Bus load ≈ 14 % (§4.6). |
 | A4 | Current range | ±300 A; wire resolution 0.01 A | Must be confirmed against the motor and drive rating. |
 | A5 | Speed range | ±30,000 rpm; wire resolution 1 rpm | Must be confirmed against the motor. |
 | A6 | Micro sensors | Current: RMS phase current from an I2C sensor, 1 ms averaging window, read at 1 kHz. Speed: signed rpm from pulse timing, 1 ms window, 1 kHz | An I2C sensor read at 1 kHz cannot follow the phase waveform, so the sensor must provide an averaged/RMS value. |
@@ -174,7 +174,7 @@ Checks run in this order. A frame that fails any check is dropped and counted by
 - Sitara (SocketCAN): emergency and status-change frames (`0x010`, `0x020` on change) go out through a separate socket with higher `SO_PRIORITY`, on a priority queueing discipline. Periodic frames carry latest-value data. If the routine transmit queue already holds 4 frames, the oldest periodic frame is dropped and replaced, so the queue cannot grow without limit.
 - Latency bound (conditional). A10 (≤ 2 ms from stamping the age to the frame being on the wire) is a design target that holds only under these normal-operation conditions:
   1. no bus errors, so no retransmissions and no error frames;
-  2. bus load as in §4.6 (≈ 14%), with no other nodes on the bus;
+  2. bus load as in §4.6 (≈ 14 %), with no other nodes on the bus;
   3. the sender's transmit task runs within 1 ms of stamping (Sitara: an RT thread under PREEMPT_RT; micro: the 1 ms scheduler, §6.4);
   4. the routine queue is bounded as above.
 
@@ -188,7 +188,7 @@ Checks run in this order. A frame that fails any check is dropped and counted by
 
 ### 4.6 Bus load
 
-There are 5 periodic frames per 10 ms (`0x020`, `0x030`, `0x100`, `0x110`, `0x130`) plus 2 per 100 ms, about 520 frames/s. At ≈ 130 bits per 8-byte frame (including stuffing), that is ≈ 68 kbit/s, or ≈ 14% of 500 kbit/s. Event frames add very little load.
+There are 5 periodic frames per 10 ms (`0x020`, `0x030`, `0x100`, `0x110`, `0x130`) plus 2 per 100 ms, about 520 frames/s. At ≈ 130 bits per 8-byte frame (including stuffing), that is ≈ 68 kbit/s, or ≈ 14 % of 500 kbit/s. Event frames add very little load.
 
 ## 5. `CurrentMismatchMonitor` (Sitara)
 
@@ -290,8 +290,8 @@ This is a separate class with no dependency on the Sitara's acknowledgement. The
 
    `tol = abs_tol + rel_tol × min(|R|, |M_aligned|) + slew_allowance`, capped at `tol_max`.
    - Using the smaller of the two magnitudes means a wrong value cannot widen its own tolerance.
-   - Current: abs 2.0 A, rel 10%, slew allowance 2.0 A (A8 × U), cap 10 A.
-   - Speed: abs 50 rpm, rel 5%, slew allowance 20 rpm (A9 × U), cap 500 rpm.
+   - Current: abs 2.0 A, rel 10 %, slew allowance 2.0 A (A8 × U), cap 10 A.
+   - Speed: abs 50 rpm, rel 5 %, slew allowance 20 rpm (A9 × U), cap 500 rpm.
    - Fault-ramp context (current only): during a Sitara fault ramp the current can change at R_F (A14), faster than A8, so the A8-based allowance is too small and every fault ramp would also raise a false divergence. The micro is in fault-ramp context when an accepted `0x020` within the last 32 ms (the ring's depth) reported SM state FAULT or SAFE_STOP, or a `0x010` was accepted in that window. In that context the current slew allowance is `R_F × U = 12 A` and the cap is 20 A. Both are constants; neither depends on the measured values. The speed parameters do not change.
    - A drive disable (as opposed to a ramp) collapses the current within A15 (20 ms). A mismatch that short is absorbed by the 100 ms abnormal timer (§6.2) and needs no extra allowance.
 5. diverge = valid and `|R − M_aligned| > tol`.

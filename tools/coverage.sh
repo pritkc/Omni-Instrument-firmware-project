@@ -20,8 +20,10 @@ fi
   -instr-profile=build/coverage/all.profdata -summary-only \
   -ignore-filename-regex='(_deps|/tests/|/sim/|/usr/)' 2>/dev/null |
 python3 -c '
-import json, sys
+import json, os, sys
 t = json.load(sys.stdin)["data"][0]["totals"]
+if os.environ.get("OMNI_COVERAGE_SUMMARY"):  # totals as JSON, e.g. for the site
+    json.dump({k: t[k] for k in ("lines", "branches")}, open(os.environ["OMNI_COVERAGE_SUMMARY"], "w"))
 line, br = t["lines"]["percent"], t["branches"]["percent"]
 print("line coverage   %.2f%% (%d/%d)" % (line, t["lines"]["covered"], t["lines"]["count"]))
 print("branch coverage %.2f%% (%d/%d)" % (br, t["branches"]["covered"], t["branches"]["count"]))

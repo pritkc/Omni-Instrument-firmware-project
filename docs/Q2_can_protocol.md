@@ -1,6 +1,6 @@
-# Q2: Communication stack (Sitara ⇄ micro over CAN)
+# CAN communication stack
 
-Brief asks: define a simple, bare-minimum CAN interface between micro and Sitara (data, integrity checks, anything else), and a task on the Sitara that routes CAN between the micro and the control algorithm. Deliverable: requirements doc or code snippet; this is both.
+> Brief, question 2: define a simple, bare-minimum CAN interface between micro and Sitara (data, integrity checks, anything else), and a task on the Sitara that routes CAN between the micro and the control algorithm. Deliverable: requirements doc or code snippet; this is both.
 
 Full rules: [`system_spec.md`](system_spec.md) §3-4. Symbols: [glossary](glossary.md). Code: [`protocol.hpp`](../common/include/protocol.hpp), [`rx_channel.hpp`](../common/include/rx_channel.hpp), [`age.hpp`](../common/include/age.hpp), [`tx_queue.hpp`](../common/include/tx_queue.hpp).
 
@@ -28,10 +28,12 @@ byte:   0   1   2   3   4   5  |   6     |   7
 ```
 
 * DLC is always 8 (anything else is dropped).
-* Fields are packed explicitly little-endian; structs are never copied onto the wire (REQ-CAN-002).
+* Fields are packed explicitly little-endian; structs are never copied onto the wire.
 * Counter: one per (ID, sender), +1 per frame, wraps 255→0.
-* CRC-8 (SAE J1850) over `[ID low, ID high, payload, counter]`. The ID is in the CRC but not in the payload, so the same bytes under another ID fail the check (REQ-CAN-003).
-* One sender per ID (REQ-CAN-001).
+* CRC-8 (SAE J1850) over `[ID low, ID high, payload, counter]`. The ID is in the CRC but not in the payload, so the same bytes under another ID fail the check.
+* One sender per ID.
+
+[Checked by](requirement_matrix.md): REQ-CAN-001, 002, 003
 
 ## 3. Messages
 
@@ -50,15 +52,21 @@ This covers the brief's note: the commutator's messages go to the micro (`0x110`
 
 ## 4. Integrity and freshness
 
-Receiver rules, in order (REQ-CAN-004): DLC → CRC → counter → payload validation → timeout bookkeeping.
+Receiver rules, in order: DLC → CRC → counter → payload validation → timeout bookkeeping.
 
-* Counter: duplicate → drop; forward gap ≤ 10 → accept and count the lost frames; anything else → old/out-of-order, dropped; three consecutive consistent old-looking frames mean a peer restart and the counter re-synchronises (REQ-CAN-006). After an RX timeout the counter is not trusted.
-* Payload validation: enum range, reserved bytes/bits zero, A4/A5 range. This only checks the frame is well formed; it does not judge command parameters (a reset with a bad target mask is answered `REJECTED_INVALID`, not dropped, REQ-CAN-009).
-* Only accepted frames refresh a timeout (REQ-CAN-005): 50 ms for status/data, 300 ms for heartbeats. More than 20 drops/s on an ID raises "link degraded" (F12). More than 3 bus-offs in 10 s also raises F12 (REQ-CAN-011; the bus-off recovery itself is platform code and is a stated assumption).
+* Counter: duplicate → drop; forward gap ≤ 10 → accept and count the lost frames; anything else → old/out-of-order, dropped; three consecutive consistent old-looking frames mean a peer restart and the counter re-synchronises. After an RX timeout the counter is not trusted.
+* Payload validation: enum range, reserved bytes/bits zero, A4/A5 range. This only checks the frame is well formed; it does not judge command parameters (a reset with a bad target mask is answered `REJECTED_INVALID`, not dropped).
+* Only accepted frames refresh a timeout: 50 ms for status/data, 300 ms for heartbeats. More than 20 drops/s on an ID raises "link degraded" (F12). More than 3 bus-offs in 10 s also raises F12 (the bus-off recovery itself is platform code and is a stated assumption).
 
-Sample age (REQ-AGE-001..004) is what makes the micro's divergence check work. Values on `0x110`/`0x130` carry an age byte (ms; 251-255 invalid). The receiver computes `effective_age = stamped + A10 + (now − rx_time)`, treats anything above 20 ms as invalid (never compared, never a wider tolerance), and compares against its own sample from that long ago from a 32-entry ring. The formula cannot see delay *before* reception, so the transport must discard (not deliver late) any age-carrying frame that cannot finish within A10 = 2 ms of its stamp. The micro can enforce this (FDCAN TX cancel); the Linux side cannot, so for `0x110` it is an explicit assumption until the adapter or HIL bounds it (Q-2).
+Sample age keeps the micro's comparison aligned in time:
 
-## 5. Reset handshake (REQ-CAN-007, -010, -012)
+* Sent: `0x110` and `0x130` carry the value's age in ms (251-255 = invalid).
+* Used: the receiver computes `effective_age = stamped + A10 + (now − rx_time)`, rejects anything over 20 ms (never compared, never a wider tolerance), and compares with its own sample from that long ago, from a 32-entry ring.
+* Guaranteed by the transport: the formula cannot see delay before reception, so any age-carrying frame that cannot finish within A10 = 2 ms of its stamp is discarded, not delivered late. The micro enforces this with FDCAN TX cancel; on Linux it is an assumption until the adapter or HIL bounds it (Q-2).
+
+[Checked by](requirement_matrix.md): REQ-CAN-004, 005, 006, 009, 011 · REQ-AGE-001, 002, 003, 004
+
+## 5. Reset handshake
 
 ```mermaid
 sequenceDiagram
@@ -75,6 +83,8 @@ sequenceDiagram
 
 The Sitara sends `0x300` every 10 ms (max. 500 ms) until `0x030` echoes both its request ID and its boot ID with a final result: `APPLIED`, `REJECTED_NOT_HEALTHY` (nothing reset, all-or-nothing) or `REJECTED_INVALID`. The handshake is idempotent and its result is observable. The micro keeps one record `(boot ID, request ID, result)`; a request matching it is a duplicate and gets the stored result without re-evaluation. Only a *newer* Sitara boot ID (from `0x200` or `0x300`, mod-256 window) starts a new session, so a restarted Sitara that reuses request ID 1 is evaluated afresh whichever of `0x200`/`0x300` arrives first.
 
+[Checked by](requirement_matrix.md): REQ-CAN-007, 010, 012
+
 ## 6. The Sitara task that handles CAN between the micro and the control algorithm
 
 `CommsRouter` (receive) and `SitaraApp` (transmit) run in the 1 ms cycle:
@@ -85,7 +95,9 @@ The Sitara sends `0x300` every 10 ms (max. 500 ms) until `0x030` echoes both its
 
 Transmit priority: emergency/status-change frames take a separate higher-priority path; routine frames carry latest-value data, so the routine queue is bounded (4) and drops the oldest (`TxQueue`, tested). On the micro the FDCAN runs in Tx-queue (priority) mode. Not shipped: the SocketCAN runner with `SO_PRIORITY` and the FDCAN driver; the portable policy is.
 
-If a threaded runner is delivered: latest-value data through a triple buffer (coherent snapshot, bounded read, freshness limit), events through a bounded SPSC ring that never overwrites (spec §8.2, REQ-THR-001).
+If a threaded runner is delivered: latest-value data through a triple buffer (coherent snapshot, bounded read, freshness limit), events through a bounded SPSC ring that never overwrites (spec §8.2).
+
+[Checked by](requirement_matrix.md): REQ-THR-001
 
 ## 7. Open questions
 

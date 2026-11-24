@@ -1,6 +1,17 @@
-# Glossary of symbols
+# Glossary
 
 Short IDs used in the docs and code. Full definitions are in [`system_spec.md`](system_spec.md).
+
+## Terms
+
+| Term | Meaning here |
+|---|---|
+| Micro | Separate microcontroller whose only job is to watch the system and light the fault lamp. |
+| Fault responses (F1-F14) | Each detected fault has one of three responses: controlled ramp (current to zero in ≤ 100 ms), immediate disable, or SAFE_STOP. If several faults are active, the most severe wins. |
+| Fault-stop override | In speed mode the algorithm's speed loop sets the current, so it could fight a ramp-down. For a fault ramp the state machine sends a torque command with a `FAULT_STOP` flag instead. This assumes the algorithm accepts it (open question Q-11); otherwise it disables immediately. |
+| Monitor ready | A flag from the micro meaning "my sensors are fresh and I am actually comparing". The Sitara will not start the motor without it. |
+| Reset handshake | How the Sitara asks the micro to clear a latched fault. The micro answers APPLIED or REJECTED; sending the same request twice is harmless. |
+| `REQ-…`, `A-n`, `Q-n` | A requirement, an assumption (a value the brief does not give), and an open question for the company. All are in [`system_spec.md`](system_spec.md). |
 
 ## Signals (spec §2)
 

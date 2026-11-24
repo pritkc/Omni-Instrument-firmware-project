@@ -1,6 +1,6 @@
-# Q1: State machine and software architecture
+# State machine and software architecture
 
-Brief asks: a state machine that takes torque *or* speed commands from the Target Handler, passes them to the control algorithm, checks its faults and forwards its messages to the micro over CAN; review the supplied header; write Sitara and micro code; choose a micro.
+> Brief, question 1: a state machine that takes torque *or* speed commands from the Target Handler, passes them to the control algorithm, checks its faults and forwards its messages to the micro over CAN; review the supplied header; write Sitara and micro code; choose a micro.
 
 Symbols (S4, F5, A10, Q-2, …) are explained in the [glossary](glossary.md).
 
@@ -12,7 +12,7 @@ Symbols (S4, F5, A10, Q-2, …) are explained in the [glossary](glossary.md).
 | Sitara application cycle | `sitara/core/SitaraApp`, `CommsRouter` | One 1 ms cycle: receive, align and run the CMM, state machine, algorithm, transmit. |
 | Current Mismatch Monitor | `common/CurrentMismatchMonitor` | The supplied class, Sitara side (public interface unchanged, see [`header_review.md`](header_review.md)). |
 | Micro monitor | `micro/core/MicroApp`, `DivergenceMonitor`, `SampleRing` | Independent check of drive-reported vs micro-measured current and speed; drives the lamp. |
-| CAN protocol | `common/protocol`, `rx_channel`, `age`, `tx_queue` | Frames, integrity, receiver rules, age contract (Q2 doc). |
+| CAN protocol | `common/protocol`, `rx_channel`, `age`, `tx_queue` | Frames, integrity, receiver rules, age contract ([CAN protocol](Q2_can_protocol.md)). |
 | Simulation | `sim/`, `tests/sil/` | In-memory CAN bus, fake algorithm, motor model, 38 SIL scenarios. |
 
 ## 2. Architecture
@@ -26,7 +26,7 @@ Symbols (S4, F5, A10, Q-2, …) are explained in the [glossary](glossary.md).
                                  │ CurrentMismatchMonitor (S4 aligned vs S5)    │
                                  │ CommsRouter / SitaraApp  (CAN task)          │
                                  └───────────────┬──────────────────────────────┘
-                                                 │ CAN 500 kbit/s (Q2)
+                                                 │ CAN 500 kbit/s
                                  ┌───────────────┴──────────────────────────────┐
    I2C current ──────────────────► MicroApp: SampleRing, DivergenceMonitor x2    │──► Fault lamp (OR logic)
    speed measurement ────────────► 0x030 status / 0x130 actuals / 0x011 e-stop   │
@@ -35,13 +35,15 @@ Symbols (S4, F5, A10, Q-2, …) are explained in the [glossary](glossary.md).
 
 * Portable core, thin platform layer. All logic is plain C++17 with no heap, exceptions or RTTI (`-fno-exceptions -fno-rtti`). The caller supplies time and I/O; the same code runs on the host in the SIL tests and on target. Platform glue (SocketCAN runner, FDCAN, HAL, startup) is not part of this submission.
 * Dependency direction: `common` ← `micro/core`, `sitara/core` ← `sim` ← tests. The micro never depends on Sitara code; they share only the protocol.
-* No wall-clock anywhere (`uint32_t` ms supplied by the caller, wrap-safe by unsigned subtraction, REQ-CMM-012).
+* No wall-clock anywhere (`uint32_t` ms supplied by the caller, wrap-safe by unsigned subtraction).
+
+[Checked by](requirement_matrix.md): REQ-CMM-012
 
 ## 3. Control path (what the brief asks for)
 
-1. Target Handler → state machine every 100 ms: `TargetCommand{mode, seq, current_cA, speed_rpm}`. Invalid commands (unknown mode, out of range) are rejected and counted, the last valid command is kept, and the timeout is *not* refreshed (F9). 300 ms without a valid command raises F4 (REQ-SM-004).
-2. State machine → algorithm: `AlgoCommand{mode, flags, current_cA, speed_rpm}`, a torque (current) *or* a speed command, rate-limited (500 A/s, 5000 rpm/s; A8, A9) and clamped (REQ-SM-003). The mode is chosen only in STANDBY; a Torque↔Speed request while running is rejected and counted, not acted on (REQ-SM-002). All API structs are ≤ 6 bytes, `static_assert`-checked (REQ-API-001, the brief's "< 8 bytes").
-3. Algorithm → state machine: actual current/speed + commutator state + flags, and the three fault bits (heartbeat, current-measurement, speed-measurement), checked every cycle (F1-F3, REQ-SM-005).
+1. Target Handler → state machine every 100 ms: `TargetCommand{mode, seq, current_cA, speed_rpm}`. Invalid commands (unknown mode, out of range) are rejected and counted, the last valid command is kept, and the timeout is *not* refreshed (F9). 300 ms without a valid command raises F4.
+2. State machine → algorithm: `AlgoCommand{mode, flags, current_cA, speed_rpm}`, a torque (current) *or* a speed command, rate-limited (500 A/s, 5000 rpm/s; A8, A9) and clamped. The mode is chosen only in STANDBY; a Torque↔Speed request while running is rejected and counted, not acted on. All API structs are ≤ 6 bytes, `static_assert`-checked (the brief's "< 8 bytes").
+3. Algorithm → state machine: actual current/speed + commutator state + flags, and the three fault bits (heartbeat, current-measurement, speed-measurement), checked every cycle (F1-F3).
 4. Forward to the micro over CAN: the drive's actuals (`0x110`), the commanded target (`0x100`), fault/state (`0x020`), heartbeat (`0x200`). The micro reports back status (`0x030`), its own measurements (`0x130`), heartbeat and emergency (`0x011`).
 
 ### States
@@ -62,15 +64,17 @@ stateDiagram-v2
     SAFE_STOP --> [*]: restart only
 ```
 
-`INIT → STANDBY → RUNNING ⇄ STOPPING → STANDBY`, with `FAULT` (recoverable) and `SAFE_STOP` (latched, restart only). INIT/STANDBY→RUNNING need the micro to report *monitor ready* (a valid, agreeing comparison and fresh sensors), so the system can never run without its independent monitor (REQ-SM-013). Three FAULT entries in 10 s escalate to SAFE_STOP (REQ-SM-007).
+`INIT → STANDBY → RUNNING ⇄ STOPPING → STANDBY`, with `FAULT` (recoverable) and `SAFE_STOP` (latched, restart only). INIT/STANDBY→RUNNING need the micro to report *monitor ready* (a valid, agreeing comparison and fresh sensors), so the system can never run without its independent monitor. Three FAULT entries in 10 s escalate to SAFE_STOP.
 
 ### Fault response (spec §7.2)
 
-Each of F1-F14 has a response, a time bound and a recovery rule. The protective response starts on detection and never waits for an acknowledgement. Severity order: SAFE_STOP > immediate disable > controlled ramp (REQ-SM-006). A controlled ramp uses a *fault-stop override* so that, even in speed mode, the current is ramped to zero at R_F = 3000 A/s (≤ 100 ms from full scale) and the speed loop cannot fight it (REQ-SM-014, assumption A17 / Q-11). A disable that the drive does not confirm within 10 ms raises F14: process data is stopped so the drive's own watchdog acts, then SAFE_STOP (REQ-SM-012).
+Each of F1-F14 has a response, a time bound and a recovery rule. The protective response starts on detection and never waits for an acknowledgement. Severity order: SAFE_STOP > immediate disable > controlled ramp. A controlled ramp uses a *fault-stop override* so that, even in speed mode, the current is ramped to zero at R_F = 3000 A/s (≤ 100 ms from full scale) and the speed loop cannot fight it (assumption A17 / Q-11). A disable that the drive does not confirm within 10 ms raises F14: process data is stopped so the drive's own watchdog acts, then SAFE_STOP.
 
 ### Extra functionality beyond the minimum
 
 CMM with acknowledge/reset/shutdown latch; micro divergence monitor with sample alignment; unexpected-current envelope (F11); normal-stop state with a stop deadline (F13); disable-confirmation supervision (F14); escalation to SAFE_STOP; idempotent reset handshake; link supervision (heartbeats, receive timeouts, drop-rate and bus-off limits).
+
+[Checked by](requirement_matrix.md): REQ-SM-002, 003, 004, 005, 006, 007, 012, 013, 014 · REQ-API-001
 
 ## 4. Choice of micro and its budget
 
@@ -113,7 +117,7 @@ gantt
     current decays below 2 A         :b3, after b2, 20ms
 ```
 
-The last row is the main residual risk: the lamp only indicates. See [Q3 §3](Q3_monitor_and_physical.md#3-physical-concerns-and-how-to-audit-them).
+The last row is the main residual risk: the lamp only indicates. See [Monitor §3](Q3_monitor_and_physical.md#3-physical-concerns-and-how-to-audit-them).
 
 ## 6. Design decisions
 

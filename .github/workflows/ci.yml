@@ -72,12 +72,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-18 llvm-18
       - name: 100 % line and branch coverage of the logic libraries
         run: |
-          OMNI_LLVM_BIN=/usr/lib/llvm-18/bin OMNI_COVERAGE_HTML=build/coverage-html tools/coverage.sh | tee coverage.txt
+          export OMNI_LLVM_BIN=/usr/lib/llvm-18/bin OMNI_COVERAGE_HTML=build/coverage-html
+          export OMNI_COVERAGE_SUMMARY=build/coverage-summary.json
+          tools/coverage.sh | tee coverage.txt
           { echo "### Coverage"; grep coverage coverage.txt; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-html
           path: build/coverage-html/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: build/coverage-summary.json
 
   targets:
     runs-on: ubuntu-24.04
@@ -86,3 +92,47 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib g++-aarch64-linux-gnu file
       - name: Object builds for Cortex-M4F (micro) and AArch64 (Sitara)
         run: tools/target_build.sh
+
+  site:
+    # Builds the site only after every gate job passed, so it can say so.
+    needs: [host, sanitizers, analysis, coverage, fuzz, targets]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-evidence
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage-summary
+          path: build
+      - name: Build site
+        run: |
+          python3 -m venv build/venv && build/venv/bin/pip install -q -r site/requirements.txt
+          build/venv/bin/python site/build.py --out build/site --junit build/dev/results.xml \
+            --coverage build/coverage-summary.json --gates-passed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: build/site/
+
+  deploy:
+    # Publishes to Cloudflare Pages behind the password in site/functions/_middleware.js.
+    # Opt-in: needs the repository variable CLOUDFLARE_PROJECT and the secrets
+    # CLOUDFLARE_API_TOKEN (Pages edit) and CLOUDFLARE_ACCOUNT_ID.
+    if: github.ref == 'refs/heads/main' && vars.CLOUDFLARE_PROJECT != ''
+    needs: site
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: build/site
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          command: pages deploy ../build/site --project-name=${{ vars.CLOUDFLARE_PROJECT }} --branch=main

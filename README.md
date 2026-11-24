@@ -9,7 +9,6 @@ Submission for the Firmware Engineering Assessment ([brief PDF](brief/Firmware_P
 * Sitara firmware: a state machine that wraps the existing control algorithm. It decides when the motor may run, checks every command before passing it on, reacts to faults and forwards data to the micro over CAN.
 * Micro firmware (STM32G474): an independent monitor. It compares what the drive reports with its own sensor readings and switches on the fault lamp if they disagree.
 * A small CAN protocol between the two.
-* Tests: 153 unit tests and 38 software-in-the-loop (SIL) fault scenarios, all passing.
 
 ## Build and run
 
@@ -47,21 +46,17 @@ flowchart LR
 
 ## Terms used in this submission
 
+More terms and every symbol (S4, F5, P2, A10, …): [glossary](docs/glossary.md).
+
 | Term | Meaning here |
 |---|---|
 | Sitara | The Linux processor (4 × 400 MHz) that runs the existing control algorithm. Our state machine runs here too. |
 | Control algorithm (motor commutator) | Existing code we may not change. It takes a current (torque) or speed command, drives the motor through the drive over EtherCAT, and returns actual current, speed and 3 fault bits. |
-| Micro | Separate microcontroller whose only job is to watch the system and light the fault lamp. |
 | Target Handler | Higher-level software that sends a torque or speed target every 100 ms. |
 | State machine around the algorithm | The algorithm only follows commands. The state machine adds the rules: start-up checks (INIT), idle (STANDBY), RUNNING, a normal stop (STOPPING), a recoverable FAULT, and SAFE_STOP (latched until restart). It validates and rate-limits each command and picks the fault response. |
-| Fault responses (F1-F14) | Each detected fault has one of three responses: controlled ramp (current to zero in ≤ 100 ms), immediate disable, or SAFE_STOP. If several faults are active, the most severe wins. |
-| Fault-stop override | In speed mode the algorithm's speed loop sets the current, so it could fight a ramp-down. For a fault ramp the state machine sends a torque command with a `FAULT_STOP` flag instead. This assumes the algorithm accepts it (open question Q-11); otherwise it disables immediately. |
 | CMM (CurrentMismatchMonitor) | The class in the supplied header. On the Sitara, it compares the current the algorithm asked for with the current the drive reports and latches a fault if they differ by > 2 A for 100 ms. |
 | Divergence monitor | The same idea on the micro, but using the micro's own sensors, so it does not have to trust the Sitara. |
 | Sample age | Every measurement sent over CAN says how old it is (in ms). The receiver compares it with its own sample from the same moment, so a value that is still changing (a ramp) does not look like a mismatch. |
-| Monitor ready | A flag from the micro meaning "my sensors are fresh and I am actually comparing". The Sitara will not start the motor without it. |
-| Reset handshake | How the Sitara asks the micro to clear a latched fault. The micro answers APPLIED or REJECTED; sending the same request twice is harmless. |
-| `REQ-…`, `A-n`, `Q-n` | A requirement, an assumption (a value the brief does not give), and an open question for the company. All are in [`docs/system_spec.md`](docs/system_spec.md). Other symbols (S4, R1, P2, …) are in the [glossary](docs/glossary.md). |
 
 ## The brief's asks, and where each is answered
 
@@ -81,6 +76,7 @@ Full answer: [`docs/Q1_architecture.md`](docs/Q1_architecture.md)
 | Write code for the Sitara and the micro | Q1 §1 | [`sitara/core/`](sitara/core/), [`micro/core/`](micro/core/) | [requirement matrix](docs/requirement_matrix.md) |
 | Choose a micro (120 MHz, single core) | [Q1 §4](docs/Q1_architecture.md#4-choice-of-micro-and-its-budget): STM32G474 | compiles for Cortex-M4F (G10) | - |
 | "Additional functionality encouraged" | [Q1 extras](docs/Q1_architecture.md#extra-functionality-beyond-the-minimum) | 14-fault table, STOPPING, SAFE_STOP escalation, link supervision | SIL_019-023, 028, 034 |
+| "Code written as if intended to run on real hardware" | no heap, exceptions or RTTI; fixed-width types; caller-supplied time, wrap-safe timers; explicit little-endian packing; compiles for Cortex-M4F and AArch64 (G1, G10) | | |
 
 ### Q2: Communication stack
 
@@ -88,7 +84,7 @@ Full answer: [`docs/Q2_can_protocol.md`](docs/Q2_can_protocol.md)
 
 | Ask in the brief | Answer | Code | Tests |
 |---|---|---|---|
-| Define the CAN interface: data, integrity checks, anything else (simple J1939/CANopen alternative) | [frame](docs/Q2_can_protocol.md#2-frame-format-same-for-every-message), [messages](docs/Q2_can_protocol.md#3-messages), [integrity](docs/Q2_can_protocol.md#4-integrity-and-freshness), [reset handshake](docs/Q2_can_protocol.md#5-reset-handshake-req-can-007--010--012) | [`protocol.hpp`](common/include/protocol.hpp), [`crc8.cpp`](common/src/crc8.cpp), [`rx_channel.cpp`](common/src/rx_channel.cpp) | `unit.Protocol.*`, `unit.RxChannel*`, SIL_014-021, 025, 026, 034-036 |
+| Define the CAN interface: data, integrity checks, anything else (simple J1939/CANopen alternative) | [frame](docs/Q2_can_protocol.md#2-frame-format-same-for-every-message), [messages](docs/Q2_can_protocol.md#3-messages), [integrity](docs/Q2_can_protocol.md#4-integrity-and-freshness), [reset handshake](docs/Q2_can_protocol.md#5-reset-handshake) | [`protocol.hpp`](common/include/protocol.hpp), [`crc8.cpp`](common/src/crc8.cpp), [`rx_channel.cpp`](common/src/rx_channel.cpp) | `unit.Protocol.*`, `unit.RxChannel*`, SIL_014-021, 025, 026, 034-036 |
 | Task on the Sitara handling CAN between micro and control algorithm | [Q2 §6](docs/Q2_can_protocol.md#6-the-sitara-task-that-handles-can-between-the-micro-and-the-control-algorithm) | [`CommsRouter.cpp`](sitara/core/src/CommsRouter.cpp), [`SitaraApp.cpp`](sitara/core/src/SitaraApp.cpp), [`tx_queue.cpp`](common/src/tx_queue.cpp) | `unit.CommsRouter.*`, `unit.TxQueue.*`, SIL_001, 019-021 |
 | Commutator messages go to the micro; micro sends to the Sitara | [Q2 §3](docs/Q2_can_protocol.md#3-messages) | `0x100`/`0x110` out; `0x030`/`0x130`/`0x011`/`0x201` back | `unit.Senders.*` |
 | Deliverable: requirements doc or code snippet | both: Q2 doc + spec §3-4 + working code | | |
@@ -114,12 +110,6 @@ Full answer: [`docs/Q4_validation_plan.md`](docs/Q4_validation_plan.md)
 | HIL tester: architecture and concept | [Q4 §3](docs/Q4_validation_plan.md#3-hil-proposed) | proposed |
 | Hardware to purchase / set up | [Q4 rig table](docs/Q4_validation_plan.md#rig-what-to-buy-and-set-up) | proposed |
 | Software to write and what it does | [Q4 software table](docs/Q4_validation_plan.md#software-to-write) | proposed |
-
-### General requirements in the brief
-
-| Ask | How it is met |
-|---|---|
-| "Code written as if intended to run on real hardware" | no heap, exceptions or RTTI; fixed-width types; caller-supplied time, wrap-safe timers; explicit little-endian packing; compiles for Cortex-M4F and AArch64 (G1, G10) |
 
 ## Results
 
@@ -157,3 +147,4 @@ More traces (fault ramp, disable not confirmed) are in [Q4 §2](docs/Q4_validati
 | [`sim/`](sim/) | in-memory CAN bus, motor model, fake algorithm (host only) |
 | [`tests/`](tests/) | unit, SIL, fuzz |
 | [`tools/`](tools/) | gate scripts, requirement trace, SIL plotter, doc-figure check |
+| [`site/`](site/) | static site generator for these docs and the test evidence |

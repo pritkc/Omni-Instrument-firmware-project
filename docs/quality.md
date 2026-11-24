@@ -43,6 +43,17 @@ Every push runs [`ci.yml`](../.github/workflows/ci.yml). Jobs run in parallel; t
 | host (g++, clang++) | G1, G2, G3, G5; regenerates the requirement matrix and the SIL plots; checks doc figures; writes a job summary | `test-evidence`: JUnit XML, `requirement_matrix.md`, SIL plots |
 | sanitizers | G7 | - |
 | analysis | G9, G5 | - |
-| coverage | G6 | `coverage-html`: browsable llvm-cov report |
+| coverage | G6 | `coverage-html` (browsable report), `coverage-summary` (totals for the site) |
 | fuzz | G11 | - |
 | targets | G10 | - |
+| site | after every job above passes: builds the static site from the docs and the test, coverage and requirement data | `site` |
+| deploy | publishes the site to Cloudflare Pages behind a password; runs only when the repository variable `CLOUDFLARE_PROJECT` is set | - |
+
+## Site
+
+```bash
+python3 -m venv build/venv && build/venv/bin/pip install -r site/requirements.txt
+build/venv/bin/python site/build.py --out build/site --junit build/dev/results.xml
+```
+
+[`site/build.py`](../site/build.py) renders `README.md` and `docs/` and adds an Evidence page from the JUnit results, `scenarios.txt`, the requirement trace and (optionally) the coverage totals. All figures are also written to `site-data.json`. Every file the docs link to is also shown as a source page, so code links work without repository access. Nothing from `brief/` is copied into the site. On Cloudflare, [`functions/_middleware.js`](../site/functions/_middleware.js) shows a password-only login page (the `SITE_PASSWORD` secret of the Pages project) and keeps visitors in with a signed cookie for 7 days; changing the password signs everyone out.
